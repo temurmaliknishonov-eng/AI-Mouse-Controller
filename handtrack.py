@@ -36,13 +36,20 @@ while cap.isOpened():
     m = cv2.erode(m, None, iterations = 2)
     m = cv2.dilate(m, None, iterations=2)
 
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    height, width = m.shape
 
+    m[:, width // 2:] = 0
 
-    cont, h = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    conts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    if cont:
-        hand = max(cont, key= cv2.contourArea)
+    hands = []
+
+    for cont in conts:
+        if ishand(cont):
+            hands.append(cont)
+
+    if hands:
+        hand = max(hands, key= cv2.contourArea)
         cv2.drawContours(frame, [hand], -1,(0,255,0), 2)
 
         x, y, w, h = cv2.boundingRect(hand)
@@ -52,6 +59,8 @@ while cap.isOpened():
 
         cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
 
+
+    cv2.rectangle(frame, (0,0), (width // 2, height -1), (0, 255, 0), 2)
 
     cv2.imshow('Cam', frame)
     cv2.imshow('Mask', m)
