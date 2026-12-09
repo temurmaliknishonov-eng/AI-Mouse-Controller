@@ -1,15 +1,18 @@
-class Camera:
-    def __init__(self):
-        pass
+import cv2 
 
-    def start(self):
-        pass
+cap = cv2.VideoCapture(0)
 
-    def readframe(self):
-        pass
+while cap.isOpened():
+    yes,frame = cap.read()
 
-    def preprocess(self, frame):
-        pass
+    if not yes:
+        break
 
-    def release(self):
-        pass
+    frame = cv2.flip(frame, 1)
+    cv2.imshow("Hand Tracker", frame)
+
+    if cv2.waitKey(1) == 27:
+        break
+
+cap.release()
+cv2.destroyAllWindows()
