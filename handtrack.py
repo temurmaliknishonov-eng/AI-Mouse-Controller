@@ -1,11 +1,18 @@
 import cv2
 import numpy as np
 import math
+import pyautogui
+
+
 
 cap = cv2.VideoCapture(0)
 prex =  None
 prey = None
 alpha = 0.3
+screenw, screenh = pyautogui.size()
+pyautogui.PAUSE = 0.01
+mouseenable = False
+
 
 
 def ishand(cont):
@@ -126,6 +133,15 @@ while cap.isOpened():
         prey = cy
 
         cx, cy = int(cx), int(cy)
+        height,width = frame.shape[:2]
+
+        mousex = np.interp(cx, (0, width // 2), (1, screenw - 2))
+        mousey = np.interp(cy, (0, height), (1, screenh - 2))
+
+        if mouseenable:
+            pyautogui.moveTo(int(mousex), int(mousey))
+
+
 
         fingers = isfingers(hand, cx, cy)
 
@@ -147,7 +163,12 @@ while cap.isOpened():
     cv2.imshow('Cam', frame)
     cv2.imshow('Mask', m)
 
-    if cv2.waitKey(1) == 27:
+    key = cv2.waitKey(1) & 0xff 
+
+    if key == ord("m"):
+        mouseenable = not mouseenable
+
+    if key == 27:
         break
 
 cap.release()
