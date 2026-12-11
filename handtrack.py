@@ -3,6 +3,10 @@ import numpy as np
 import math
 
 cap = cv2.VideoCapture(0)
+prex =  None
+prey = None
+alpha = 0.3
+
 
 def ishand(cont):
     area = cv2.contourArea(cont)
@@ -60,6 +64,10 @@ def isfingers(hand, cx, cy):
 
     return fingers
 
+
+
+
+
 while cap.isOpened():
     yes,frame = cap.read()
 
@@ -78,6 +86,8 @@ while cap.isOpened():
     m = cv2.dilate(m, None, iterations=2)
 
     height, width = m.shape
+
+
 
     m[:, width // 2:] = 0
 
@@ -98,6 +108,14 @@ while cap.isOpened():
 
         cx = x + w // 2
         cy = y + h // 2 
+
+        if prex is not None:
+            cx = int(prex + alpha * (cx - prex))
+            cy = int(prey + alpha * (cy - prey))
+
+        prex = cx
+        prey = cy
+
 
         fingers = isfingers(hand, cx, cy)
 
@@ -120,7 +138,8 @@ while cap.isOpened():
             if py < cy:
                 cv2.circle(frame, (px, py), 5, (255,0,0), -1)
                 cv2.line(frame,(cx, cy),(px,py),(255,0,0), 1)
-            
+
+        
             
     cv2.rectangle(frame, (0,0), (width // 2, height -1), (0, 255, 0), 2)
 
