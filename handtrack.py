@@ -85,6 +85,11 @@ while cap.isOpened():
     m = cv2.erode(m, None, iterations = 2)
     m = cv2.dilate(m, None, iterations=2)
 
+    kernel = np.ones((5,5), np.uint8)
+
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, kernel)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, kernel)
+
     height, width = m.shape
 
 
@@ -104,43 +109,39 @@ while cap.isOpened():
         hand = max(hands, key= cv2.contourArea)
         cv2.drawContours(frame, [hand], -1,(0,255,0), 2)
 
-        x, y, w, h = cv2.boundingRect(hand)
+        handm = np.zeros_like(m)
+        cv2.drawContours(handm, [hand], -1, 255, -1)
 
-        cx = x + w // 2
-        cy = y + h // 2 
+        distance = cv2.distanceTransform(handm, cv2.DIST_L2, 5)
+
+        _, radius, _, center = cv2.minMaxLoc(distance)
+
+        cx, cy = center
 
         if prex is not None:
-            cx = int(prex + alpha * (cx - prex))
-            cy = int(prey + alpha * (cy - prey))
+            cx = prex + alpha * (cx - prex)
+            cy = prey + alpha * (cy - prey)
 
         prex = cx
         prey = cy
 
+        cx, cy = int(cx), int(cy)
 
         fingers = isfingers(hand, cx, cy)
 
-        for x, y in fingers:
-            cv2.circle(frame, (x, y), 6, (255,0,0), -1)
-            cv2.line(frame, (cx, cy), (x, y), (255, 0, 0), 2)
+        for x, y, in fingers:
+            cv2.circle(frame, (x, y), 6, (255, 0, 0), -1)
+            cv2.line(frame, (cx, cy), (x, y), (255,0,0), 2)
 
-        cv2.putText(frame, f"Fingers: {len(fingers)}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255,0), 2)
+        cv2.putText(frame, f"F: {len(fingers)}", (20,40), cv2.FONT_HERSHEY_SIMPLEX, 1,(0, 255, 0), 2)
 
+        cv2.circle(frame, center, int(radius), (0, 255,0), 2)
         cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
 
-        hull = cv2.convexHull(hand)
+    else:
+        prex = None
+        prey = None
 
-        for point in hull:
-            px, py = point[0]
-
-            cv2.circle(frame, (px, py), 5, (255,0,0), -1)
-            cv2.line(frame, (cx, cy), (px, py), (255,0,0), 1)
-
-            if py < cy:
-                cv2.circle(frame, (px, py), 5, (255,0,0), -1)
-                cv2.line(frame,(cx, cy),(px,py),(255,0,0), 1)
-
-        
-            
     cv2.rectangle(frame, (0,0), (width // 2, height -1), (0, 255, 0), 2)
 
     cv2.imshow('Cam', frame)
