@@ -38,6 +38,27 @@ def isfingers(hand, cx, cy):
         b = p[index][0]
         c = p[(index + 1) % len(p)][0]
 
+        ab = math.atan2(a[1] - b[1], a[0] - b[0])
+        cb = math.atan2(c[1] - b[1], c[0] - b[0])
+
+        angle = abs(math.degrees(ab-cb))
+        angle = min(angle, 360 - angle)
+
+        x, y = map(int, b)
+
+        if angle < 100 and y < cy:
+            cond.append((angle, x, y))
+
+    cond.sort()
+
+    for angle, x, y in cond:
+        if all(math.dist((x, y),p) > w * 0.12 for p in fingers):
+            fingers.append((x,y))
+
+        if len(fingers) == 5:
+            break
+
+    return fingers
 
 while cap.isOpened():
     yes,frame = cap.read()
@@ -77,6 +98,14 @@ while cap.isOpened():
 
         cx = x + w // 2
         cy = y + h // 2 
+
+        fingers = isfingers(hand, cx, cy)
+
+        for x, y in fingers:
+            cv2.circle(frame, (x, y), 6, (255,0,0), -1)
+            cv2.line(frame, (cx, cy), (x, y), (255, 0, 0), 2)
+
+        cv2.putText(frame, f"Fingers: {len(fingers)}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255,0), 2)
 
         cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
 
