@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import math
 
 cap = cv2.VideoCapture(0)
 
@@ -17,6 +18,25 @@ def ishand(cont):
 
     sol = area / harea
     return sol < 0.85
+
+def isfingers(hand, cx, cy):
+    fingers = []
+
+    eps = 0.008 * cv2.arcLength(hand, True)
+    p = cv2.approxPolyDP(hand, eps, True)
+    hull = cv2.convexHull(p, returnPoints= False)
+
+    if hull is None or len(p) < 3:
+        return fingers
+
+    cond = []
+
+    _, _, w, h = cv2.boundingRect(hand)
+
+    for index in hull.flatten():
+        a = p[index - 1][0]
+        b = p[index][0]
+        c = p[(index + 1) % len(p)][0]
 
 
 while cap.isOpened():
@@ -48,6 +68,7 @@ while cap.isOpened():
         if ishand(cont):
             hands.append(cont)
 
+
     if hands:
         hand = max(hands, key= cv2.contourArea)
         cv2.drawContours(frame, [hand], -1,(0,255,0), 2)
@@ -59,7 +80,19 @@ while cap.isOpened():
 
         cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
 
+        hull = cv2.convexHull(hand)
 
+        for point in hull:
+            px, py = point[0]
+
+            cv2.circle(frame, (px, py), 5, (255,0,0), -1)
+            cv2.line(frame, (cx, cy), (px, py), (255,0,0), 1)
+
+            if py < cy:
+                cv2.circle(frame, (px, py), 5, (255,0,0), -1)
+                cv2.line(frame,(cx, cy),(px,py),(255,0,0), 1)
+            
+            
     cv2.rectangle(frame, (0,0), (width // 2, height -1), (0, 255, 0), 2)
 
     cv2.imshow('Cam', frame)
