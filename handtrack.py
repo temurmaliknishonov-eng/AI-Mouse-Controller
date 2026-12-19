@@ -1,71 +1,127 @@
+
+from pathlib import Path
+
 import cv2
 import numpy as np
 import math
 import pyautogui
 from ultralytics import YOLO
 
-ym = YOLO("runs/detect/training/handface-8/weights/best.pt")
-
-
-cap = cv2.VideoCapture(0)
-prex =  None
-prey = None
+mdpath = Path(__file__).resolve().parent / "runs/detect/training/handface-8/weights/best.pt"
+handclss = 1
+confd = 0.4
 alpha = 0.3
-screenw, screenh = pyautogui.size()
-pyautogui.PAUSE = 0.01
-mouseenable = False
+
+def detecthand(frame, model):
+    res = model.predict(
+        source = frame,
+        conf = confd,
+        classes = [handclss],
+        imgsz = 416,
+        device = "cpu",
+        verbose = False
+    )[0]
+
+    box = res.boxes
+
+    if box is None or len(box) == 0:
+        return None
 
 
+    ind = int(box.conf.argmax().item())
+    x1,y1,x2,y2 = box.xyxy[ind].int().tolist()
 
-def ishand(cont):
-    area = cv2.contourArea(cont)
+    h, w = frame.shape[:2]
+    x1 = max(0, min(x1, w))
+    x2 = max(0, min(x2, w))
+    y1 = max(0, min(y1, h))
+    y2 = max(0, min(y2, h))
 
-    if area < 2000:
-        return False
+    if x2 <= x1 or y2 <= y1:
+        return None
+    
+    return x1,y1,x2,y2
 
-    hull = cv2.convexHull(cont)
-    harea = cv2.contourArea(hull)
+def maskcreate(frame, box):
+    mask = np.zeros(frame.shape[:2], dtype=np.uint8)
+    if box is None:
+        return mask
 
-    if harea == 0:
-        return False
+    x1, y1, x2, y2 = box
+    roi = frame[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-    sol = area / harea
-    return sol < 0.85
+    low = np.array([0, 30, 60], dtype= np.uint8)
+    upp = np.array([25, 180, 255], dtype=np.uint8)
+    roim = cv2.inRange(hsv, low, upp)
+
+    kernelopen = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3,3))
+    kernelclose = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5,5))
+    roim = cv2.morphologyEx(roim, cv2.MORPH_OPEN, kernelopen)
+    roim = cv2.morphologyEx(roim, cv2.MORPH_CLOSE, kernelclose)
+
+    mask[y1:y2, x1:x2] = roim
+    return mask
+
+def handcontour(mask, box):
+    if box is None:
+        return None
+
+    x1, x2, y1, y2 = box
+    minarea = max(150, 0.025 * (x2 - x1) * (y2 -y1))
+    conts,_ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    hand = [cont for cont in conts if cv2.contourArea(cont) >= minarea]
+
+    if not hand:
+        return None
+
+    return max(hand, key= cv2.contourArea)
+
+
+def center(mask, hand):
+    handmask = np.zeros_like(mask)
+    cv2.drawContours(handmask, [hand], -1,255,-1)
+    
+    pad = np.pad(handmask, 1, mode="constant")
+    distance = cv2.distanceTransform(pad, cv2.DIST_L2, 5)[1:-1, 1:-1]
+    _,radius, _, center = cv2.minMaxLoc(distance)
+
+    return center, radius
 
 def isfingers(hand, cx, cy):
     fingers = []
-
     eps = 0.008 * cv2.arcLength(hand, True)
-    p = cv2.approxPolyDP(hand, eps, True)
-    hull = cv2.convexHull(p, returnPoints= False)
+    point = cv2.approxPolyDP(hand, eps, True)
 
-    if hull is None or len(p) < 3:
+    if len(point) < 3:
         return fingers
 
-    cond = []
+    hull = cv2.convexHull(point, returnPoints= False)
+    if hull is None:
+        return fingers
 
-    _, _, w, h = cv2.boundingRect(hand)
+    condidates = []
+    _,_,width,_= cv2.boundingRect(hand)
 
-    for index in hull.flatten():
-        a = p[index - 1][0]
-        b = p[index][0]
-        c = p[(index + 1) % len(p)][0]
+    for ind in hull.flatten():
+        a = point[ind -1][0]
+        b = point[ind][0]
+        c = point[(ind +1) % len(point)][0]
 
-        ab = math.atan2(a[1] - b[1], a[0] - b[0])
-        cb = math.atan2(c[1] - b[1], c[0] - b[0])
-
-        angle = abs(math.degrees(ab-cb))
+        ab = math.atan2(int(a[1])-int(b[1]), int(a[0]) - int(b[0]))
+        cb = math.atan2(int(c[1])-int(b[1]), int(c[0]) - int(b[0]))
+        angle = abs(math.degrees(ab - cb))
         angle = min(angle, 360 - angle)
 
-        x, y = map(int, b)
+        x,y = map(int, b)
 
         if angle < 100 and y < cy:
-            cond.append((angle, x, y))
+            condidates.append((angle, x,y))
 
-    cond.sort()
+    condidates.sort()
 
-    for angle, x, y in cond:
-        if all(math.dist((x, y),p) > w * 0.12 for p in fingers):
+    for angle, x,y in condidates:
+        if all(math.dist((x,y), point) > max(8, width * 0.12) for point in fingers):
             fingers.append((x,y))
 
         if len(fingers) == 5:
@@ -73,132 +129,99 @@ def isfingers(hand, cx, cy):
 
     return fingers
 
-def detecthand(frame):
-    res = ym(
-        frame,
-        conf = 0.4,
-        classes = [1],
-        imgsz = 416,
-        verbose = False
-    )[0]
+def main():
+    if not mdpath.is_file():
+        raise FileNotFoundError(f"Not found:{mdpath}")
 
-    box = res.boxes
+    ym = YOLO(str(mdpath))
+    if ym.names.get(handclss) != "hand":
+        raise RuntimeError(f"Class {handclss}, there is {ym.names}")
 
-    if len(box) == 0:
-        return None
+    cap = cv2.VideoCapture(0)
+    prex = None
+    prey = None
+    mouseen = False
+    screenw, screenh = pyautogui.size()
+    
+    pyautogui.PAUSE = 0.01
+    pyautogui.FAILSAFE = True  
 
-    ind = box.conf.argmax().item()
-    x1,x2,y1,y2 = box.xyxy[ind].int().tolist()
+    try:
+        if not cap.isOpened():
+            raise RuntimeError("Camera not f")
 
-    return x1,x2,y1,y2
+        while True: 
+            y, frame = cap.read()
+            if not y:
+                break
 
+            frame = cv2.flip(frame, 1)
+            h, w = frame.shape[:2]
 
+            box = detecthand(frame, ym)
+            mask = maskcreate(frame, box)
+            hand = handcontour(mask, box)
 
-while cap.isOpened():
-    yes,frame = cap.read()
+            if box is not None:
+                x1, y1, x2, y2 = box
+                cv2.rectangle(frame, (x1,y1), (x2 - 1, y2 - 1), (0, 255, 0), 2)
+                cv2.putText(frame, "Hand", (x1, max(20, y1 - 7)), 
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,255,0), 2)
 
-    if not yes:
-        break
+            if hand is not None:
+                cv2.drawContours(frame,[hand], -1, (0, 255, 0), 2)
+                cent, r = center(mask, hand)
+                rx, ry = cent
 
+                fingers = isfingers(hand, rx, ry)
 
-    frame = cv2.flip(frame, 1)
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+                if prex is None:
+                    prex, prey = float(rx), float(ry)
+                else:
+                    prex += alpha * (rx - ry)
+                    prey += alpha * (ry - rx)
 
-    low = np.array([0, 30, 60])
-    upp = np.array([25, 180, 255])
+                cx, cy = int(prex), int(prey)
 
-    m = cv2.inRange(hsv, low, upp)
-    m = cv2.erode(m, None, iterations = 2)
-    m = cv2.dilate(m, None, iterations=2)
+                mx = np.interp(cx, (0, max(1, w -1)), (1, screenw -2))
+                my = np.interp(cy, (0, max(1, h - 1)), (1, screenh - 2))
 
-    kernel = np.ones((5,5), np.uint8)
+                if mouseen:
+                    try:
+                        pyautogui.moveTo(int(mx), int(my))
+                    except pyautogui.FailSafeException:
+                        mouseen = False
 
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, kernel)
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, kernel)
-    box = detecthand(frame)
-    handm = np.zeros_like(m)
+                for x,y in fingers:
+                    cv2.circle(frame, (x,y), 6, (255,0,0), -1)
+                    cv2.line(frame, (rx, ry), (x,y), (255, 0, 0), 2)
 
-    if box is not None:
-        x1,x2,y1,y2 = box
-        handm[y1:y2, x1:x2] = m[y1:y2, x1:x2]
+                cv2.circle(frame, cent, int(r), (0,255,0), 2)
+                cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
+                cv2.putText(frame, f"F:{len(fingers)}", (20,40),cv2.FONT_HERSHEY_SIMPLEX,0.9,(0,255,0),2)
 
-        cv2.rectangle(frame, (x1,y1), (x2,y2), (0,255,0), 2)
+            else:
+                prex = None
+                prey = None
+                cv2.putText(frame, "No hand", (20,40), 
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,180,255), 2)
 
-    m = handm  
+            status = "ON" if mouseen else "OFF"
+            cv2.putText(frame, f"Mouse: {status}", (20, h-15),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
 
+            cv2.imshow("Cam", frame)
+            cv2.imshow("Mask", mask)
 
-    height, width = m.shape
+            key = cv2.waitKey(1) & 0xff
+            if key == ord("m"):
+                mouseen = not mouseen
+            elif key == 27:
+                break
 
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
 
-    m[:, width // 2:] = 0
-
-    conts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-    hands = []
-
-    for cont in conts:
-        if ishand(cont):
-            hands.append(cont)
-
-
-    if hands:
-        hand = max(hands, key= cv2.contourArea)
-        cv2.drawContours(frame, [hand], -1,(0,255,0), 2)
-
-        handm = np.zeros_like(m)
-        cv2.drawContours(handm, [hand], -1, 255, -1)
-
-        distance = cv2.distanceTransform(handm, cv2.DIST_L2, 5)
-
-        _, radius, _, center = cv2.minMaxLoc(distance)
-
-        cx, cy = center
-
-        if prex is not None:
-            cx = prex + alpha * (cx - prex)
-            cy = prey + alpha * (cy - prey)
-
-        prex = cx
-        prey = cy
-
-        cx, cy = int(cx), int(cy)
-        height,width = frame.shape[:2]
-
-        mousex = np.interp(cx, (0, width // 2), (1, screenw - 2))
-        mousey = np.interp(cy, (0, height), (1, screenh - 2))
-
-        if mouseenable:
-            pyautogui.moveTo(int(mousex), int(mousey))
-
-
-
-        fingers = isfingers(hand, cx, cy)
-
-        for x, y, in fingers:
-            cv2.circle(frame, (x, y), 6, (255, 0, 0), -1)
-            cv2.line(frame, (cx, cy), (x, y), (255,0,0), 2)
-
-        cv2.putText(frame, f"F: {len(fingers)}", (20,40), cv2.FONT_HERSHEY_SIMPLEX, 1,(0, 255, 0), 2)
-
-        cv2.circle(frame, center, int(radius), (0, 255,0), 2)
-        cv2.circle(frame, (cx, cy), 5, (0,0,255), -1)
-
-    else:
-        prex = None
-        prey = None
-
-    cv2.rectangle(frame, (0,0), (width // 2, height -1), (0, 255, 0), 2)
-
-    cv2.imshow('Cam', frame)
-    cv2.imshow('Mask', m)
-
-    key = cv2.waitKey(1) & 0xff 
-
-    if key == ord("m"):
-        mouseenable = not mouseenable
-
-    if key == 27:
-        break
-
-cap.release()
-cv2.destroyAllWindows()
+if __name__ == "__main__":
+    main()
