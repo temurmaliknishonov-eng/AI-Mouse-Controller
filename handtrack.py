@@ -2,7 +2,9 @@ import cv2
 import numpy as np
 import math
 import pyautogui
+from ultralytics import YOLO
 
+ym = YOLO("runs/detect/training/handface-8/weights/best.pt")
 
 
 cap = cv2.VideoCapture(0)
@@ -71,7 +73,24 @@ def isfingers(hand, cx, cy):
 
     return fingers
 
+def detecthand(frame):
+    res = ym(
+        frame,
+        conf = 0.4,
+        classes = [1],
+        imgsz = 416,
+        verbose = False
+    )[0]
 
+    box = res.boxes
+
+    if len(box) == 0:
+        return None
+
+    ind = box.conf.argmax().item()
+    x1,x2,y1,y2 = box.xyxy[ind].int().tolist()
+
+    return x1,x2,y1,y2
 
 
 
@@ -96,9 +115,19 @@ while cap.isOpened():
 
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, kernel)
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, kernel)
+    box = detecthand(frame)
+    handm = np.zeros_like(m)
+
+    if box is not None:
+        x1,x2,y1,y2 = box
+        handm[y1:y2, x1:x2] = m[y1:y2, x1:x2]
+
+        cv2.rectangle(frame, (x1,y1), (x2,y2), (0,255,0), 2)
+
+    m = handm  
+
 
     height, width = m.shape
-
 
 
     m[:, width // 2:] = 0
