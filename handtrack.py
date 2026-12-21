@@ -9,7 +9,7 @@ from ultralytics import YOLO
 
 mdpath = Path(__file__).resolve().parent / "runs/detect/training/handface-8/weights/best.pt"
 handclss = 1
-confd = 0.4
+confd = 0.25
 alpha = 0.3
 
 def detecthand(frame, model):
@@ -17,7 +17,7 @@ def detecthand(frame, model):
         source = frame,
         conf = confd,
         classes = [handclss],
-        imgsz = 416,
+        imgsz = 640,
         device = "cpu",
         verbose = False
     )[0]
@@ -37,6 +37,14 @@ def detecthand(frame, model):
     y1 = max(0, min(y1, h))
     y2 = max(0, min(y2, h))
 
+    padx = int((x2 - x1) * 0.1)
+    pady = int((y2 - y1) * 0.1)
+
+    x1 -= padx
+    x2 += padx
+    y1 -= pady
+    y2 += pady
+
     if x2 <= x1 or y2 <= y1:
         return None
     
@@ -48,11 +56,27 @@ def maskcreate(frame, box):
         return mask
 
     x1, y1, x2, y2 = box
+
+    h, w= frame.shape[:2]
+
+    x1 = max(0, min(x1, w))
+    x2 = max(0, min(x2, w))
+    y1 = max(0, min(y1, h))
+    y2 = max(0, min(y2, h))
+
+    if x2 <= x1 or y2 <= y1:
+        return mask
+
+
     roi = frame[y1:y2, x1:x2]
+
+    if roi.size == 0:
+        return mask
+
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-    low = np.array([0, 30, 60], dtype= np.uint8)
-    upp = np.array([25, 180, 255], dtype=np.uint8)
+    low = np.array([0, 20, 40], dtype= np.uint8)
+    upp = np.array([25, 225, 255], dtype=np.uint8)
     roim = cv2.inRange(hsv, low, upp)
 
     kernelopen = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3,3))
@@ -67,7 +91,7 @@ def handcontour(mask, box):
     if box is None:
         return None
 
-    x1, x2, y1, y2 = box
+    x1, y1, x2, y2 = box
     minarea = max(150, 0.025 * (x2 - x1) * (y2 -y1))
     conts,_ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     hand = [cont for cont in conts if cv2.contourArea(cont) >= minarea]
@@ -178,8 +202,8 @@ def main():
                 if prex is None:
                     prex, prey = float(rx), float(ry)
                 else:
-                    prex += alpha * (rx - ry)
-                    prey += alpha * (ry - rx)
+                    prex += alpha * (rx - prex)
+                    prey += alpha * (ry - prey)
 
                 cx, cy = int(prex), int(prey)
 
